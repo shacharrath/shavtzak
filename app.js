@@ -67,7 +67,7 @@ class Mahlaka {
 const newPlace = (shift, role) => ({ shift, role, solider: null, accepted: false, leftEmpty: false });
 
 class Mesima {
-  constructor({ uid, missionName = '', schika = 0, roles = null, anyCount = null, count = 1, mahlakaUid = null, shifts = null } = {}) {
+  constructor({ uid, missionName = '', schika = 0, roles = null, anyCount = null, count = 1, mahlakaUid = null, shifts = null, perShift = false } = {}) {
     this.uid = uid || makeUid();
     this.missionName = String(missionName);
     this.schika = toInt(schika, 0);
@@ -79,7 +79,9 @@ class Mesima {
     this.anyCount = anyCount != null ? toInt(anyCount, 0) : (this.roles.length ? 0 : toInt(count, 1, 0));
     this.mahlakaUid = mahlakaUid || null;
     this.shifts = (Array.isArray(shifts) && shifts.length ? shifts : [{ start: '' }])
-      .slice(0, MAX_SHIFTS).map(s => ({ start: cleanTime(s && s.start) }));
+      .slice(0, MAX_SHIFTS).map(s => ({ start: cleanTime(s && s.start), mahlakaUid: (s && s.mahlakaUid) || null }));
+    // perShift: shifts may use a different mahlaka than the mesima's main one
+    this.perShift = !!perShift;
     this.places = [];
     this.clear();
   }
@@ -159,6 +161,11 @@ function isMismatch(p) {
   if (!s) return false;
   return p.role ? s.role !== p.role : isCommander(s.role);
 }
+// mahlaka that staffs a given shift (its own, or the mesima's main one)
+function shiftMahlaka(me, k) {
+  const s = me.shifts[k];
+  return findMahlaka((me.perShift && s && s.mahlakaUid) || me.mahlakaUid);
+}
 const isWrong = p => isMismatch(p) && !p.accepted;          // yellow
 const isMissing = p => !p.solider && !p.leftEmpty;            // red
 function setPlace(p, s) { p.solider = s; p.accepted = false; p.leftEmpty = false; }
@@ -176,7 +183,7 @@ function serializeActive() {
     mesimot: state.kav.mesimot.map(m => ({
       uid: m.uid, missionName: m.missionName, schika: m.schika,
       roles: m.roles, anyCount: m.anyCount, mahlakaUid: m.mahlakaUid,
-      shifts: m.shifts,
+      shifts: m.shifts, perShift: m.perShift,
       places: m.places.map(p => ({
         shift: p.shift, role: p.role, soliderUid: p.solider ? p.solider.uid : null,
         accepted: p.accepted, leftEmpty: p.leftEmpty
@@ -198,6 +205,7 @@ function hydrate(entry) {
   const mesimot = (entry.mesimot || []).map(raw => {
     const m = new Mesima(raw);
     if (m.mahlakaUid && !findMahlaka(m.mahlakaUid)) m.mahlakaUid = null;
+    m.shifts.forEach(s => { if (s.mahlakaUid && !findMahlaka(s.mahlakaUid)) s.mahlakaUid = null; });
     const rawPlaces = Array.isArray(raw.places) ? raw.places
       : (raw.soliderUids || []).map(u => ({ role: ANY_ROLE, soliderUid: u }));   // v1 saves
     m.places = rawPlaces.map(p => {
@@ -311,10 +319,9 @@ function distribute() {
   };
   const phase = (slotPred, solPred) => {
     for (const me of order) {
-      const mah = findMahlaka(me.mahlakaUid);
-      if (!mah) continue;
       me.places.forEach(p => {
-        if (!p.solider && slotPred(p.role)) p.solider = take(mah, s => solPred(s, p.role));
+        const mah = shiftMahlaka(me, p.shift);
+        if (mah && !p.solider && slotPred(p.role)) p.solider = take(mah, s => solPred(s, p.role));
       });
     }
   };
@@ -326,7 +333,7 @@ function distribute() {
   save();
   render();
 
-  const noMahlaka = mesimot.filter(m => !findMahlaka(m.mahlakaUid) && m.count > 0).length;
+  const noMahlaka = mesimot.filter(m => m.count > 0 && m.shifts.some((_, k) => !shiftMahlaka(m, k))).length;
   const mist = allMistakes().length;
   if (mist) {
     toast(`נמצאו ${mist} טעויות – מפורטות בתחתית העמוד`);
@@ -335,8 +342,8 @@ function distribute() {
 }
 
 // roles offered as a replacement for a spot
-function substituteRoles(me, slotRole) {
-  const mah = findMahlaka(me.mahlakaUid);
+function substituteRoles(me, slotRole, shift = 0) {
+  const mah = shiftMahlaka(me, shift);
   if (!mah) return [];
   const used = assignedSet();
   const counts = new Map();
@@ -353,8 +360,8 @@ function substituteRoles(me, slotRole) {
 function allMistakes() {
   const out = [];
   state.kav.mesimot.forEach(me => {
-    if (!findMahlaka(me.mahlakaUid)) return;
     me.places.forEach((p, i) => {
+      if (!shiftMahlaka(me, p.shift)) return;
       if (isMissing(p)) out.push({ me, i, p, type: 'missing' });
       else if (isWrong(p)) out.push({ me, i, p, type: 'wrong' });
     });
@@ -426,6 +433,7 @@ function render() {
     b.classList.toggle('active', b.dataset.tab === currentTab));
   renderKavSelect();
   const view = document.getElementById('view');
+  view.classList.toggle('wide', currentTab === 'shavtzak');
   view.innerHTML = currentTab === 'kav' ? renderKav()
     : currentTab === 'mahlakot' ? renderMahlakot()
     : renderShavtzak();
@@ -584,69 +592,122 @@ function formatDate(iso) {
 }
 
 // free soldiers of a mahlaka, best fit for the spot first
-function freeOptionsHtml(mah, slotRole, used) {
-  if (!mah) return '';
+function freeSorted(mah, slotRole, used) {
+  if (!mah) return [];
   const fits = s => (slotRole ? s.role === slotRole : !isCommander(s.role)) ? 1 : 0;
   return mah.soliders.filter(s => !used.has(s.uid))
-    .sort((a, b) => (fits(b) - fits(a)) || (b.schika - a.schika))
-    .map(s => `<option value="${s.uid}">${esc(s.name || '(ללא שם)')} · ${esc(s.role)} · ש׳ ${s.schika}</option>`).join('');
+    .sort((a, b) => (fits(b) - fits(a)) || (b.schika - a.schika));
 }
+const soliderOption = (s, prefix = '') =>
+  `<option value="${prefix}${s.uid}">${esc(s.name || '(ללא שם)')} · ${esc(s.role)} · ש׳ ${s.schika}</option>`;
+
+let mistakesOpen = true;
+let sparesOpen = false;
 
 function placeHtml(me, p, i, mah, used, approved) {
   const s = p.solider;
-  const label = `<span class="slot">${esc(slotLabel(p.role))}</span>`;
-  if (s) {
-    const choices = approved ? '' : freeOptionsHtml(mah, p.role, used);
-    return `
-    <li data-place="${i}" class="${isWrong(p) ? 'wrong' : ''}">
-      <div class="who">${label}<span class="nm">${esc(s.name || '(ללא שם)')}</span><span class="meta">${esc(s.role)} · ${esc(s.id)} · שחיקה ${s.schika}</span></div>
-      ${approved ? '' : `
-      <select data-action="replace" aria-label="החלף חייל"${choices ? '' : ' disabled'}><option value="">החלף…</option>${choices}</select>
-      <button type="button" class="icon danger" data-action="removeFromMesima" aria-label="הוצא מהמשימה">✕</button>`}
-    </li>`;
+  const cls = s ? (isWrong(p) ? 'wrong' : '') : (p.leftEmpty ? 'left-empty' : 'missing-slot');
+  const who = s
+    ? `<span class="nm">${esc(s.name || '(ללא שם)')}</span><span class="meta">${esc(s.role)} · ש׳ ${s.schika}</span>`
+    : `<span class="nm missing">${p.leftEmpty ? 'ריק' : 'חסר'}</span>`;
+  let act = '';
+  if (!approved && mah) {
+    const free = freeSorted(mah, p.role, used);
+    act = `<select class="act" data-action="placeAct" aria-label="פעולות">
+      <option value="">⋯</option>
+      ${s ? '<option value="__remove">✕ הוצא מהמשימה</option>' : ''}
+      ${free.length ? `<optgroup label="${s ? 'החלף ב' : 'שבץ'}">${free.map(x => soliderOption(x)).join('')}</optgroup>` : ''}
+    </select>`;
   }
   return `
-    <li data-place="${i}" class="${p.leftEmpty ? 'left-empty' : 'missing-slot'}">
-      <div class="who">${label}<span class="nm missing">${p.leftEmpty ? 'ריק (הושאר ריק)' : 'חסר'}</span></div>
+    <li data-place="${i}" class="${cls}">
+      <span class="slot">${esc(slotLabel(p.role))}</span>
+      <span class="who">${who}</span>
+      ${act}
     </li>`;
 }
 
 function mistakesHtml(approved) {
   const list = allMistakes();
+  const missing = list.filter(x => x.type === 'missing').length;
+  const wrong = list.length - missing;
   if (!list.length) {
-    return `<section class="card"><h2>טעויות בשיבוץ</h2><p class="empty">אין טעויות ✓</p></section>`;
+    return `<section class="card mistakes ok-state" id="mistakes"><h2>✓ אין טעויות בשיבוץ</h2></section>`;
   }
   const used = assignedSet();
   const rows = list.map(({ me, i, p, type }) => {
-    const mah = findMahlaka(me.mahlakaUid);
+    const mah = shiftMahlaka(me, p.shift);
     const sh = shiftName(me, p.shift);
     const what = type === 'missing'
       ? `חסר <b>${esc(slotLabel(p.role))}</b>`
       : `<b>${esc(p.solider.name || '(ללא שם)')}</b> (${esc(p.solider.role)}) במקום <b>${esc(slotLabel(p.role))}</b>`;
-    const subs = substituteRoles(me, p.role);
-    const manual = freeOptionsHtml(mah, p.role, used);
+    const subs = substituteRoles(me, p.role, p.shift);
+    const free = freeSorted(mah, p.role, used);
+    const fix = approved ? '' : `
+      <select class="fix" data-action="fixMistake" aria-label="תקן">
+        <option value="">תקן…</option>
+        ${type === 'wrong' ? '<option value="__keep">✓ השאר כמו שהוא</option>' : ''}
+        <option value="__empty">השאר ריק</option>
+        ${subs.length ? `<optgroup label="החלף בתפקיד">${subs.map(o => `<option value="role:${esc(o.role)}">${esc(o.role)} (${o.n} פנויים)</option>`).join('')}</optgroup>` : ''}
+        ${free.length ? `<optgroup label="הוסף ידנית">${free.map(x => soliderOption(x, 'sol:')).join('')}</optgroup>` : ''}
+      </select>`;
     return `
     <div class="mist ${type}" data-mesima="${me.uid}" data-place="${i}">
-      <div class="mtxt"><span class="dot"></span><span><strong>${esc(me.missionName || '(ללא שם)')}</strong>${sh ? ' · ' + esc(sh) : ''} – ${what}</span></div>
-      ${approved ? '' : `
-      <div class="mact">
-        ${type === 'wrong' ? '<button type="button" class="ok" data-action="keepPlace">השאר</button>' : ''}
-        <button type="button" data-action="leaveEmpty">השאר ריק</button>
-        <select data-action="replaceRole" aria-label="החלף בתפקיד"${subs.length ? '' : ' disabled'}>
-          <option value="">${subs.length ? 'החלף בתפקיד…' : 'אין תפקיד חלופי'}</option>
-          ${subs.map(o => `<option value="${esc(o.role)}">${esc(o.role)} (${o.n} פנויים)</option>`).join('')}
-        </select>
-        <select data-action="manualPick" aria-label="הוסף חייל ידנית"${manual ? '' : ' disabled'}>
-          <option value="">${manual ? 'הוסף ידנית…' : 'אין חיילים פנויים'}</option>${manual}
-        </select>
-      </div>`}
+      <button type="button" class="mtxt" data-action="jump" title="הצג במשימה">
+        <span class="dot"></span>
+        <span><strong>${esc(me.missionName || '(ללא שם)')}</strong>${sh ? ` <span class="sh">${esc(sh)}</span>` : ''}<br>${what}</span>
+      </button>
+      ${fix}
     </div>`;
   }).join('');
   return `
-  <section class="card mistakes" id="mistakes">
-    <h2>טעויות בשיבוץ <span class="count">${list.length}</span></h2>
-    <p class="hint"><span class="dot red"></span> חסר &nbsp; <span class="dot yellow"></span> לא בתפקידו</p>
-    ${rows}
+  <details class="card mistakes" id="mistakes" data-panel="mistakes"${mistakesOpen ? ' open' : ''}>
+    <summary>
+      <span class="sum-title">טעויות בשיבוץ</span>
+      ${missing ? `<span class="chip red">${missing} חסרים</span>` : ''}
+      ${wrong ? `<span class="chip yellow">${wrong} לא בתפקיד</span>` : ''}
+    </summary>
+    <div class="mist-list">${rows}</div>
+  </details>`;
+}
+
+function mesimaCardHtml(me, used, approved) {
+  const opts = (selected, placeholder) => `<option value="">${placeholder}</option>` + state.mahlakot.map(m =>
+    `<option value="${m.uid}"${m.uid === selected ? ' selected' : ''}>${esc(m.mahlakaName)} (${m.soliders.filter(s => !used.has(s.uid)).length} פנויים)</option>`).join('');
+  const multi = me.shifts.length > 1;
+  const groups = me.shifts.map((sh, k) => {
+    const mah = shiftMahlaka(me, k);
+    const items = me.places.map((p, i) => p.shift === k ? placeHtml(me, p, i, mah, used, approved) : '').join('');
+    const head = shiftName(me, k);
+    const own = me.perShift ? `
+      <select class="shift-mah" data-action="pickShiftMahlaka" data-shift="${k}"${approved ? ' disabled' : ''} aria-label="מחלקה למשמרת">
+        ${opts(sh.mahlakaUid, `כמו המשימה${findMahlaka(me.mahlakaUid) ? ' (' + esc(findMahlaka(me.mahlakaUid).mahlakaName) + ')' : ''}`)}
+      </select>` : '';
+    return `
+    <div class="shift-col">
+      ${head || own ? `<div class="shift-head"><span>${esc(head)}</span>${own}</div>` : ''}
+      ${!mah ? '<div class="warn small">בחר מחלקה</div>' : ''}
+      <ul class="slist">${items}</ul>
+    </div>`;
+  }).join('');
+  const filled = me.places.filter(p => p.solider).length;
+  const missing = me.places.filter(isMissing).length;
+  const wrong = me.places.filter(isWrong).length;
+  return `
+  <section class="card mesima${missing ? ' short' : ''}" data-mesima="${me.uid}">
+    <div class="mhead">
+      <h3>${esc(me.missionName || '(ללא שם)')}</h3>
+      <span class="badge">ש׳ ${me.schika}</span>
+      <span class="badge ${missing ? 'bad' : 'good'}">${filled}/${me.totalCount}</span>
+      ${wrong ? `<span class="badge yellow">${wrong}</span>` : ''}
+    </div>
+    <div class="mah-row">
+      <select data-action="pickMahlaka"${approved ? ' disabled' : ''} aria-label="מחלקה">${opts(me.mahlakaUid, '— בחר מחלקה —')}</select>
+      ${multi && !approved ? (me.perShift
+        ? '<button type="button" class="small-btn" data-action="splitOff">מחלקה אחת לכל המשמרות</button>'
+        : '<button type="button" class="small-btn" data-action="splitOn">+ מחלקה נוספת למשמרות</button>') : ''}
+    </div>
+    ${!me.count ? '<div class="warn small">לא הוגדרו תפקידים – הגדר בעמוד "קו ומשימות".</div>' : `<div class="shift-grid${multi ? ' multi' : ''}">${groups}</div>`}
   </section>`;
 }
 
@@ -660,64 +721,51 @@ function renderShavtzak() {
   }
   const approved = !!state.approvedAt;
   const used = assignedSet();
-  const freeCount = mah => mah.soliders.filter(s => !used.has(s.uid)).length;
-
-  const cards = k.mesimot.map(me => {
-    const mah = findMahlaka(me.mahlakaUid);
-    const opts = state.mahlakot.map(m =>
-      `<option value="${m.uid}"${m.uid === me.mahlakaUid ? ' selected' : ''}>${esc(m.mahlakaName)} (${freeCount(m)} פנויים)</option>`).join('');
-    const groups = me.shifts.map((_, sk) => {
-      const items = me.places.map((p, i) => p.shift === sk ? placeHtml(me, p, i, mah, used, approved) : '').join('');
-      const head = shiftName(me, sk);
-      return `${head ? `<div class="shift-head">${esc(head)}</div>` : ''}<ul class="slist">${items}</ul>`;
-    }).join('');
-    const filled = me.places.filter(p => p.solider).length;
-    const missing = me.places.filter(isMissing).length;
-    const wrong = me.places.filter(isWrong).length;
-    const warns = [];
-    if (!me.count) warns.push('לא הוגדרו חיילים למשימה – הגדר תפקידים בעמוד "קו ומשימות".');
-    else if (!mah) warns.push('בחר מחלקה למשימה זו.');
-    return `
-    <section class="card mesima${missing ? ' short' : ''}" data-mesima="${me.uid}">
-      <div class="mhead">
-        <h3>${esc(me.missionName || '(ללא שם)')}</h3>
-        <span class="badge">שחיקה ${me.schika}</span>
-        ${me.shifts.length > 1 ? `<span class="badge">${me.shifts.length} משמרות</span>` : ''}
-        <span class="badge ${missing ? 'bad' : 'good'}">${filled}/${me.totalCount}</span>
-        ${wrong ? `<span class="badge yellow">${wrong} לא בתפקיד</span>` : ''}
-      </div>
-      <label>מחלקה<select data-action="pickMahlaka"${approved ? ' disabled' : ''}><option value="">— בחר מחלקה —</option>${opts}</select></label>
-      ${warns.map(w => `<div class="warn small">${w}</div>`).join('')}
-      ${me.count ? groups : ''}
-    </section>`;
-  }).join('');
+  const total = k.mesimot.reduce((n, m) => n + m.totalCount, 0);
+  const filled = k.mesimot.reduce((n, m) => n + m.places.filter(p => p.solider).length, 0);
+  const mist = allMistakes();
+  const missing = mist.filter(x => x.type === 'missing').length;
+  const wrong = mist.length - missing;
 
   const spares = allSoliders().filter(s => !used.has(s.uid))
     .sort((a, b) => a.mahlaka.localeCompare(b.mahlaka, 'he') || byRoleOrder(a.role, b.role) || a.name.localeCompare(b.name, 'he'));
   const sparesHtml = `
-  <section class="card">
-    <h2>חיילים פנויים <span class="count">${spares.length}</span></h2>
+  <details class="card spares" data-panel="spares"${sparesOpen ? ' open' : ''}>
+    <summary><span class="sum-title">חיילים פנויים</span><span class="chip">${spares.length}</span></summary>
     ${spares.length ? `<table>
-      <thead><tr><th>שם</th><th>תפקיד</th><th>מחלקה</th><th>שחיקה</th></tr></thead>
+      <thead><tr><th>שם</th><th>תפקיד</th><th>מחלקה</th><th>ש׳</th></tr></thead>
       <tbody>${spares.map(s => `<tr><td>${esc(s.name || '(ללא שם)')}</td><td>${esc(s.role)}</td><td>${esc(s.mahlaka)}</td><td>${s.schika}</td></tr>`).join('')}</tbody>
     </table>` : '<p class="empty">כל החיילים משובצים.</p>'}
+  </details>`;
+
+  const toolbar = `
+  <section class="card toolbar">
+    ${approved ? `<div class="ok-banner">✓ אושר ב-${esc(formatDate(state.approvedAt))} – השחיקה עודכנה. ליום חדש לחץ "שבץ מחדש".</div>` : ''}
+    <div class="summary">
+      <span class="chip ${filled === total ? 'green' : ''}">${filled}/${total} משובצים</span>
+      ${missing ? `<span class="chip red">${missing} חסרים</span>` : ''}
+      ${wrong ? `<span class="chip yellow">${wrong} לא בתפקיד</span>` : ''}
+      <span class="chip">${spares.length} פנויים</span>
+    </div>
+    <div class="btns">
+      <button type="button" class="primary" data-action="distribute">${approved ? 'שבץ מחדש' : 'שבץ אוטומטית'}</button>
+      <button type="button" class="ok" data-action="approve"${approved ? ' disabled' : ''}>אשר</button>
+      <button type="button" data-action="exportExcel">אקסל</button>
+      <button type="button" data-action="clearAll">נקה</button>
+    </div>
   </section>`;
 
-  const mistCount = allMistakes().length;
   return `
-  <section class="card">
-    ${approved ? `<div class="ok-banner">✓ השבצ"ק אושר ב-${esc(formatDate(state.approvedAt))} והשחיקה עודכנה. לשבצ"ק של יום חדש לחץ "שבץ מחדש".</div>` : ''}
-    ${mistCount && !approved ? `<a class="warn small jump" href="#mistakes">⚠ ${mistCount} טעויות בשיבוץ – לטיפול בתחתית העמוד</a>` : ''}
-    <div class="btns">
-      <button type="button" class="primary" data-action="distribute">${approved ? 'שבץ מחדש (יום חדש)' : 'שבץ אוטומטית'}</button>
-      <button type="button" data-action="clearAll">נקה שיבוץ</button>
-      <button type="button" class="ok" data-action="approve"${approved ? ' disabled' : ''}>אשר שבצ"ק</button>
-      <button type="button" data-action="exportExcel">ייצוא לאקסל</button>
+  <div class="sv-layout">
+    <div class="sv-side">
+      ${toolbar}
+      ${mistakesHtml(approved)}
+      ${sparesHtml}
     </div>
-  </section>
-  ${cards}
-  ${sparesHtml}
-  ${mistakesHtml(approved)}`;
+    <div class="sv-main">
+      ${k.mesimot.map(me => mesimaCardHtml(me, used, approved)).join('')}
+    </div>
+  </div>`;
 }
 
 /* ==========================================================
@@ -821,6 +869,7 @@ document.addEventListener('click', e => {
       state.mahlakot = state.mahlakot.filter(m => m !== c.mahlaka);
       state.kav.mesimot.forEach(m => {
         if (m.mahlakaUid === c.mahlaka.uid) m.mahlakaUid = null;
+        m.shifts.forEach(s => { if (s.mahlakaUid === c.mahlaka.uid) s.mahlakaUid = null; });
         m.places.forEach(p => { if (p.solider && c.mahlaka.soliders.includes(p.solider)) setPlace(p, null); });
       });
       break;
@@ -838,15 +887,27 @@ document.addEventListener('click', e => {
       if (!c.place) return;
       setPlace(c.place, null);
       break;
-    case 'keepPlace':
-      if (!c.place || !c.place.solider) return;
-      c.place.accepted = true;
+    case 'splitOn':
+      if (!c.mesima) return;
+      c.mesima.perShift = true;
+      toast('בחר מחלקה לכל משמרת – "כמו המשימה" משתמש במחלקה הראשית');
       break;
-    case 'leaveEmpty':
-      if (!c.place) return;
-      setPlace(c.place, null);
-      c.place.leftEmpty = true;
+    case 'splitOff':
+      if (!c.mesima) return;
+      c.mesima.perShift = false;
+      c.mesima.places.forEach((p, i) => {
+        if (c.mesima.shifts[p.shift].mahlakaUid) setPlace(p, null);
+      });
+      c.mesima.shifts.forEach(s => { s.mahlakaUid = null; });
       break;
+    case 'jump': {
+      const li = c.mesima && document.querySelector(`.sv-main [data-mesima="${c.mesima.uid}"] li[data-place="${c.index}"]`);
+      if (li) {
+        li.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
+      }
+      return;
+    }
     case 'distribute': {
       const hasAssigned = state.kav.mesimot.some(m => m.soliders.length);
       if (hasAssigned && !state.approvedAt && !confirm('השיבוץ הנוכחי יוחלף בשיבוץ חדש. להמשיך?')) return;
@@ -897,22 +958,46 @@ document.addEventListener('change', e => {
   const c = ctx(t);
   if (!c.mesima) return;
   switch (t.dataset.action) {
-    case 'pickMahlaka':
-      c.mesima.mahlakaUid = t.value || null;
-      c.mesima.clear();
-      break;
-    case 'replace':
-    case 'manualPick': {
-      const s = findSolider(t.value);
-      if (s && c.place && !assignedSet().has(s.uid)) setPlace(c.place, s);
+    case 'pickMahlaka': {
+      const me = c.mesima;
+      me.mahlakaUid = t.value || null;
+      // clear the shifts that use the main mahlaka
+      me.places.forEach(p => {
+        if (!(me.perShift && me.shifts[p.shift].mahlakaUid)) setPlace(p, null);
+      });
       break;
     }
-    case 'replaceRole': {
-      const mah = findMahlaka(c.mesima.mahlakaUid);
-      if (!mah || !c.place || !t.value) return;
-      const used = assignedSet();
-      const s = mah.soliders.filter(x => !used.has(x.uid) && x.role === t.value).sort(bySchikaDesc)[0];
-      if (s) setPlace(c.place, s); else toast('אין חייל פנוי בתפקיד הזה');
+    case 'pickShiftMahlaka': {
+      const k = toInt(t.dataset.shift, 0);
+      const me = c.mesima;
+      if (!me.shifts[k]) return;
+      me.shifts[k].mahlakaUid = t.value || null;
+      me.places.forEach(p => { if (p.shift === k) setPlace(p, null); });
+      break;
+    }
+    case 'placeAct': {
+      if (!c.place || !t.value) return;
+      if (t.value === '__remove') { setPlace(c.place, null); break; }
+      const s = findSolider(t.value);
+      if (s && !assignedSet().has(s.uid)) setPlace(c.place, s);
+      break;
+    }
+    case 'fixMistake': {
+      const p = c.place;
+      const v = t.value;
+      if (!p || !v) return;
+      if (v === '__keep') { if (p.solider) p.accepted = true; }
+      else if (v === '__empty') { setPlace(p, null); p.leftEmpty = true; }
+      else if (v.startsWith('role:')) {
+        const role = v.slice(5);
+        const mah = shiftMahlaka(c.mesima, p.shift);
+        const used = assignedSet();
+        const s = mah && mah.soliders.filter(x => !used.has(x.uid) && x.role === role).sort(bySchikaDesc)[0];
+        if (s) setPlace(p, s); else { toast('אין חייל פנוי בתפקיד הזה'); return; }
+      } else if (v.startsWith('sol:')) {
+        const s = findSolider(v.slice(4));
+        if (s && !assignedSet().has(s.uid)) setPlace(p, s);
+      }
       break;
     }
     default:
@@ -920,6 +1005,14 @@ document.addEventListener('change', e => {
   }
   save(); render();
 });
+
+// remember which collapsible panels are open across re-renders
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!d.dataset || !d.dataset.panel) return;
+  if (d.dataset.panel === 'mistakes') mistakesOpen = d.open;
+  if (d.dataset.panel === 'spares') sparesOpen = d.open;
+}, true);
 
 function onEdit(t) {
   const c = ctx(t);
@@ -1070,6 +1163,7 @@ function debugClear() {
   state.mahlakot = state.mahlakot.filter(m => !m.debug);
   state.kav.mesimot.forEach(m => {
     if (goneUids.has(m.mahlakaUid)) m.mahlakaUid = null;
+    m.shifts.forEach(s => { if (goneUids.has(s.mahlakaUid)) s.mahlakaUid = null; });
     m.places.forEach(p => { if (p.solider && gone.has(p.solider)) setPlace(p, null); });
   });
   save();
@@ -1125,7 +1219,9 @@ function exportBlocks() {
       color: PALETTE[i % PALETTE.length],
       rows: me.places.map(p => ({
         shift: p.shift,
-        time: me.shifts[p.shift] ? me.shifts[p.shift].start : '',
+        time: [me.shifts[p.shift] ? me.shifts[p.shift].start : '',
+          me.perShift && me.shifts[p.shift] && me.shifts[p.shift].mahlakaUid && shiftMahlaka(me, p.shift)
+            ? shiftMahlaka(me, p.shift).mahlakaName : ''].filter(Boolean).join('\n'),
         ...(p.solider
           ? { name: p.solider.name, role: p.solider.role, id: p.solider.id, wrong: isWrong(p) }
           : { name: p.leftEmpty ? 'ריק' : 'חסר', role: slotLabel(p.role), id: '', missing: true })
@@ -1206,7 +1302,7 @@ async function exportExcel() {
         cell.value = v;
         cell.border = border;
         cell.alignment = center;
-        if (k === 0) { cell.font = { bold: true }; return; }
+        if (k === 0) { cell.font = { bold: true }; cell.alignment = { ...center, wrapText: true }; return; }
         if (row.missing) { cell.fill = fill('FFC7CE'); cell.font = { color: { argb: 'FFC00000' }, bold: k === 1 }; }
         else if (row.wrong) { cell.fill = fill('FFEB84'); if (k === 2) cell.font = { bold: true }; }
       });

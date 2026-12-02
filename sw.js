@@ -1,6 +1,6 @@
 // Network-first: always tries to get the newest version (so updates reach
 // users automatically), falls back to the cached copy when offline.
-const CACHE = 'shavtzak-cache-v4';
+const CACHE = 'shavtzak-cache-v5';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {

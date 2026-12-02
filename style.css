@@ -286,3 +286,77 @@ th { font-size: .85rem; color: var(--muted); font-weight: 600; }
   transition: opacity .2s, transform .2s; z-index: 20;
 }
 #toast.show { opacity: 1; transform: none; }
+
+/* ===== Shavtzak page – compact layout ===== */
+main.wide { max-width: 1280px; }
+.sv-layout { display: flex; flex-direction: column; gap: 0; }
+@media (min-width: 900px) {
+  .sv-layout { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .sv-side { position: sticky; top: 64px; max-height: calc(100vh - 64px - var(--tab-h) - 16px); overflow: auto; }
+  .sv-main { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-items: start; }
+  .sv-main .card { margin-bottom: 0; }
+}
+
+.toolbar { padding: 10px 12px; }
+.summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.toolbar .btns button { padding: 9px 10px; }
+.chip { background: var(--badge-bg); border-radius: 999px; padding: 2px 10px; font-size: .85rem; white-space: nowrap; }
+.chip.red { background: color-mix(in srgb, var(--danger) 16%, var(--card)); color: var(--danger); font-weight: 700; }
+.chip.yellow { background: var(--yellow-bg); color: var(--warn-text); border: 1px solid var(--yellow); font-weight: 700; }
+.chip.green { background: color-mix(in srgb, var(--ok) 18%, var(--card)); color: var(--ok); font-weight: 700; }
+
+details.card > summary {
+  list-style: none; cursor: pointer;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary::before { content: '▸'; color: var(--muted); transition: transform .15s; }
+details.card[open] > summary::before { transform: rotate(90deg); }
+.sum-title { font-weight: 700; font-size: 1.05rem; }
+.mistakes { border: 2px solid var(--danger); }
+.mistakes.ok-state { border-color: var(--ok); }
+.mistakes.ok-state h2 { color: var(--ok); margin: 0; font-size: 1rem; }
+.mist-list { margin-top: 8px; }
+.mist { padding: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.mtxt {
+  all: unset; box-sizing: border-box; cursor: pointer;
+  display: flex; gap: 8px; align-items: flex-start; line-height: 1.35; font-size: .92rem;
+}
+.mtxt .dot { margin-top: 4px; }
+.mtxt .sh { color: var(--muted); font-size: .82rem; }
+.mist .fix { padding: 7px 6px; font-size: 15px; }
+
+/* mesima cards */
+.mesima { padding: 10px 12px; }
+.mhead { margin-bottom: 6px; }
+.mah-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.mah-row select { flex: 1 1 10rem; width: auto; padding: 7px 8px; }
+.small-btn { padding: 6px 10px; font-size: 13px; }
+.shift-grid { margin-top: 6px; }
+.shift-grid.multi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.shift-col { min-width: 0; }
+.shift-head {
+  margin-top: 6px; display: flex; flex-direction: column; gap: 4px;
+  font-size: .85rem; padding-bottom: 3px;
+}
+.shift-mah { padding: 5px 6px; font-size: 14px; }
+.slist { margin: 4px 0 0; }
+.slist li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center;
+  padding: 4px 6px; margin: 3px 0; border: 1px solid var(--border); border-radius: 8px;
+}
+.slist li:last-child { border-bottom: 1px solid var(--border); }
+.slist .slot { margin: 0; padding: 1px 6px; font-size: .7rem; white-space: nowrap; max-width: 5.5rem; overflow: hidden; text-overflow: ellipsis; }
+.slist .who { display: flex; flex-direction: column; min-width: 0; }
+.slist .who .nm { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slist .who .meta { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slist select.act { width: 2.6rem; padding: 4px 2px; text-align: center; font-weight: 700; }
+.slist li.missing-slot { border: 2px solid var(--danger); padding: 4px 6px; margin: 3px 0; }
+.slist li.left-empty { border: 1px dashed var(--danger); padding: 4px 6px; margin: 3px 0; }
+.slist li.wrong { border: 2px solid var(--yellow); padding: 4px 6px; margin: 3px 0; }
+@keyframes flash { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px var(--primary); } }
+.slist li.flash { animation: flash 1.2s ease 2; }
+.spares table { margin-top: 8px; font-size: .9rem; }
+.mist { display: grid; grid-template-columns: minmax(0, 1fr) 6.5rem; gap: 6px; align-items: center; padding: 6px 0; }
+.mist .fix { width: 100%; padding: 6px 4px; font-size: 14px; }
+.mtxt { font-size: .86rem; }
