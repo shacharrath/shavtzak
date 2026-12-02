@@ -14,7 +14,7 @@
 <body>
 <header class="topbar">
   <h1>שבצ"ק</h1>
-  <span id="kavLabel" class="kav-label"></span>
+  <select id="kavSelect" class="kav-select" aria-label="בחר קו"></select>
 </header>
 
 <main id="view"></main>
@@ -25,6 +25,7 @@
   <button type="button" data-tab="shavtzak">שבצ"ק</button>
 </nav>
 
+<div id="modal" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="app.js"></script>
