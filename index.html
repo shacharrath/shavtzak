@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f5d3a">
+<meta name="description" content="בניית שבצ&quot;ק – שיבוץ חיילים למשימות לפי מחלקות ושחיקה">
+<title>שבצ"ק</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>שבצ"ק</h1>
+  <span id="kavLabel" class="kav-label"></span>
+</header>
+
+<main id="view"></main>
+
+<nav class="tabs" aria-label="ניווט">
+  <button type="button" data-tab="kav">קו ומשימות</button>
+  <button type="button" data-tab="mahlakot">מחלקות וחיילים</button>
+  <button type="button" data-tab="shavtzak">שבצ"ק</button>
+</nav>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
